@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import { useState } from "react";
 import type { ChangeEvent, Dispatch, SetStateAction } from "react";
-import { dateToNumber, getHijriYear, getYearLabel } from "../lib/timeline";
+import { dateToNumber, getHijriYearLabel, getYearLabel } from "../lib/timeline";
 import type { CalendarMode } from "../lib/timeline/types";
 import type { TimelineItem } from "../lib/timeline/types";
 import type { TimelineProfile } from "../lib/timeline/profiles";
@@ -232,9 +232,7 @@ function TimelineControlsImpl({
                           : item.startDate;
                         const gregorianNumber = dateToNumber(date);
                         const gregorianLabel = getYearLabel(gregorianNumber);
-                        const hijriLabel = date.era === "CE" && gregorianNumber > 622
-                          ? `${getHijriYear(gregorianNumber)} AH`
-                          : null;
+                        const hijriLabel = getHijriYearLabel(gregorianNumber);
                         return (
                           <span style={{ display: "block", marginTop: "2px", color: "#64748b", fontSize: "11px" }}>
                             {gregorianLabel}{hijriLabel ? ` / ${hijriLabel}` : ""}

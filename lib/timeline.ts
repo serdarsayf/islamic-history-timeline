@@ -72,13 +72,21 @@ export function getMonthDayLabel(
 export function getHijriYear(
   gregorianYear: number
 ) {
-  return Math.max(
-    1,
-    Math.floor(
-      ((gregorianYear - 622) * 33) /
-        32
-    ) + 1
-  );
+  if (gregorianYear < 622) {
+    return -(622 - gregorianYear);
+  }
+
+  return Math.floor(
+    ((gregorianYear - 622) * 33) /
+      32
+  ) + 1;
+}
+
+export function getHijriYearLabel(gregorianYear: number) {
+  const hijriYear = getHijriYear(gregorianYear);
+  return hijriYear < 0
+    ? `${Math.abs(hijriYear)} BH`
+    : `${hijriYear} AH`;
 }
 
 export const PIXELS_PER_YEAR = 4;

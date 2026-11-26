@@ -13,7 +13,7 @@ import {
 import {
   HistoricalDate,
   dateToNumber,
-  getHijriYear,
+  getHijriYearLabel,
   getMonthDayLabel,
   getYearLabel,
   PIXELS_PER_YEAR,
@@ -754,9 +754,11 @@ export default function Timeline() {
   function renderHijriYearLabel(
     gregorianYear: number
   ) {
+    const hijriYear = getHijriYearLabel(gregorianYear);
+    const separatorIndex = hijriYear.indexOf(" ");
     return (
       <>
-        {getHijriYear(gregorianYear)}
+        {hijriYear.slice(0, separatorIndex)}
         <sup
           style={{
             fontSize: "0.55em",
@@ -764,7 +766,7 @@ export default function Timeline() {
             marginLeft: "2px",
           }}
         >
-          AH
+          {hijriYear.slice(separatorIndex + 1)}
         </sup>
       </>
     );
