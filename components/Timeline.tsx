@@ -48,6 +48,7 @@ import {
   getTagItemPosition,
   isMetaTag,
   moveTimelineTag,
+  normalizeTimelineTags,
   setTimelineTagParent,
   setTimelineTagItemPosition,
 } from "../lib/timeline/tags";
@@ -68,11 +69,20 @@ import {
 import { getLineageBounds, getLineageRoutes } from "../lib/timeline/lineageRoutes";
 import { onPersistError } from "../lib/timeline/storage";
 import { useTimelineItems } from "./useTimelineItems";
+import {
+  getTimelineProfileTagsKey,
+  renameTimelineProfile,
+  replaceTimelineProfile,
+  useTimelineProfiles,
+} from "../lib/timeline/profiles";
+import { defaultTimelineItems, defaultTimelineTags } from "../lib/timeline/defaultData";
+import { readStoredItems } from "../lib/timeline/storage";
 import { useLayoutStableItems } from "./useLayoutStableItems";
 import PointerOverlay from "./PointerOverlay";
 import { pointerStore } from "./pointerStore";
 import { applyLiveTransforms, setAxisElement, setLineageElement, setTicksElement, setWorldElement } from "./liveView";
 import { buildItemDataWithTagPosition, itemToFormState } from "../lib/timeline/itemForm";
+import { useTimelineVisualSettings } from "../lib/timeline/visualSettings";
 import type { AddItemFormHandle } from "./AddItemForm";
 import {
   downloadTimelineCategory,
@@ -197,6 +207,9 @@ const PAN_PADDING_PX = 400;
 
 // Wheel zooming reaches React state at most this often, so culling and ticks catch up while items stay untouched.
 const ZOOM_COMMIT_MS = 100;
+const MIN_TIMELINE_ZOOM = 0.15;
+const SEARCH_ZOOM_MAX = 1.05;
+const SEARCH_ZOOM_FACTOR = 1.05;
 
 function getAxisLayout(viewportHeight: number, verticalOffset: number) {
   const axisY = viewportHeight / 2 + verticalOffset;
@@ -215,11 +228,15 @@ export default function Timeline() {
   // TIMELINE DATA
   // ─────────────────────────────────────
 
+  const { profiles, activeProfileId, createProfile, setActiveProfile } = useTimelineProfiles();
+
   const [items, setItems] =
-    useTimelineItems();
+    useTimelineItems(activeProfileId);
 
   const [tags, setTags] =
-    useTimelineTags();
+    useTimelineTags(activeProfileId);
+  const [visualSettings, setVisualSettings] =
+    useTimelineVisualSettings(activeProfileId);
 
   // ─────────────────────────────────────
   // VIEW STATE
@@ -262,6 +279,8 @@ export default function Timeline() {
 
   const [highlightedItemId, setHighlightedItemId] =
     useState<number | null>(null);
+  const [searchExceptionItemId, setSearchExceptionItemId] =
+    useState<number | null>(null);
 
   const [lineageItemId, setLineageItemId] =
     useState<number | null>(null);
@@ -303,6 +322,10 @@ export default function Timeline() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       setShiftHeld(event.shiftKey);
+      if ((event.ctrlKey || event.metaKey) && ["+", "=", "-", "_", "0"].includes(event.key)) {
+        event.preventDefault();
+        return;
+      }
       if (event.key.toLowerCase() !== "l" || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
@@ -325,9 +348,12 @@ export default function Timeline() {
   }, [items, selectedItemId, toggleLineageItem]);
 
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchPanFrame = useRef<number | null>(null);
+  const searchItemRowsRef = useRef<Map<number, number>>(new Map());
 
   useEffect(() => () => {
     if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    if (searchPanFrame.current !== null) cancelAnimationFrame(searchPanFrame.current);
   }, []);
 
   // ─────────────────────────────────────
@@ -408,6 +434,37 @@ export default function Timeline() {
     setEditingFromList(false);
   }, []);
 
+  const handleSelectProfile = useCallback((profileId: string) => {
+    if (profileId === activeProfileId) return;
+    formHandleRef.current?.flush();
+    closeItemEditor();
+    setActiveProfile(profileId);
+    setSelectedItemId(null);
+    setShowMetaTags(false);
+    setLineageItemId(null);
+    setShowLineageAncestors(false);
+    setShowLineageDescendants(false);
+    setHoveredLineageItemId(null);
+    setShowItemList(false);
+    setActiveTagNames([]);
+    setRequiredTagNames([]);
+  }, [activeProfileId, closeItemEditor, setActiveProfile]);
+
+  const handleCreateProfile = useCallback(() => {
+    formHandleRef.current?.flush();
+    closeItemEditor();
+    createProfile("New profile", [], []);
+    setSelectedItemId(null);
+    setShowMetaTags(false);
+    setLineageItemId(null);
+    setShowLineageAncestors(false);
+    setShowLineageDescendants(false);
+    setHoveredLineageItemId(null);
+    setShowItemList(false);
+    setActiveTagNames([]);
+    setRequiredTagNames([]);
+  }, [closeItemEditor, createProfile]);
+
   useEscapeLayer(selectedItemId !== null, closeDetails);
   useEscapeLayer(showMetaTags, () => setShowMetaTags(false));
   useEscapeLayer(showAddForm, closeItemEditor);
@@ -424,10 +481,15 @@ export default function Timeline() {
     anchorPosition: number;
     anchorY: number;
   } | null>(null);
-  const [detailHeight, setDetailHeight] = useState(320);
+  const [detailHeight, setDetailHeight] = useState(300);
+  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const { schedule: scheduleDetailHeight } = useRafThrottle((height) => {
     setDetailHeight(height);
   });
+
+  useEffect(() => {
+    setDescriptionExpanded(false);
+  }, [selectedItemId]);
 
   useEffect(() => {
     const element = detailRef.current;
@@ -441,6 +503,8 @@ export default function Timeline() {
   // ─────────────────────────────────────
   // SCREEN DIMENSIONS
   // ─────────────────────────────────────
+
+  const canvasRef = useRef<HTMLDivElement>(null);
 
   const [viewportSize, setViewportSize] =
     useState({
@@ -978,10 +1042,23 @@ export default function Timeline() {
   // ZOOM
   // ─────────────────────────────────────
 
-  function handleWheel(
-    event: React.WheelEvent<HTMLDivElement>
-  ) {
+  const handleWheel = useCallback((
+    event: WheelEvent | React.WheelEvent<HTMLDivElement>
+  ) => {
     event.preventDefault();
+
+    if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+      const horizontalDelta = event.shiftKey && event.deltaX === 0
+        ? event.deltaY
+        : event.deltaX;
+      const panDistance = horizontalDelta / (pixelsPerYear * liveZoomRef.current);
+      setLiveView(
+        liveZoomRef.current,
+        livePositionRef.current - panDistance,
+        liveOffsetRef.current
+      );
+      return;
+    }
 
     if (event.buttons & 2) {
       const spacingChange =
@@ -1010,7 +1087,7 @@ export default function Timeline() {
     const newZoom = Math.min(
       Math.max(
         liveZoomRef.current * zoomFactor,
-        0.25
+        MIN_TIMELINE_ZOOM
       ),
       5
     );
@@ -1041,11 +1118,18 @@ export default function Timeline() {
         (1 - newZoom / liveZoom);
 
     setLiveView(newZoom, newViewPosition, newVerticalOffset);
-  }
+  }, [pixelsPerYear, setLiveView, viewportHeight, viewportWidth]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", handleWheel);
+  }, [handleWheel]);
 
   const zoomBy = useCallback((factor: number) => {
     setLiveView(
-      Math.min(Math.max(liveZoomRef.current * factor, 0.25), 5),
+      Math.min(Math.max(liveZoomRef.current * factor, MIN_TIMELINE_ZOOM), 5),
       livePositionRef.current,
       liveOffsetRef.current
     );
@@ -1056,24 +1140,54 @@ export default function Timeline() {
   }, [setView]);
 
   const handleSearchSelect = useCallback((item: TimelineItem) => {
-    const searchLineageIds = lineageItemId === null
-      ? null
-      : getLineageIds(items, lineageItemId);
-    const row = getItemRows(items, pixelsPerYear, searchLineageIds ?? undefined).get(item.id) ?? 0;
-    const itemDistance = getItemDistance(row, liveZoomRef.current);
-    setActiveTagNames([]);
-    setRequiredTagNames([]);
-    setView(
-      dateToNumber(item.startDate),
-      item.position === "above" ? itemDistance : -itemDistance
-    );
+    const row = searchItemRowsRef.current.get(item.id) ?? 0;
+    const targetPosition = item.type === "period" && item.endDate
+      ? (dateToNumber(item.startDate) + dateToNumber(item.endDate)) / 2
+      : dateToNumber(item.startDate);
+    const startZoom = liveZoomRef.current;
+    const targetZoom = startZoom >= SEARCH_ZOOM_MAX
+      ? SEARCH_ZOOM_MAX
+      : Math.min(SEARCH_ZOOM_MAX, startZoom * SEARCH_ZOOM_FACTOR);
+    const rowDistance = getItemDistance(row, targetZoom);
+    const targetOffset = item.position === "above" ? rowDistance : -rowDistance;
+    const startPosition = livePositionRef.current;
+    const startOffset = liveOffsetRef.current;
+
+    if (searchPanFrame.current !== null) cancelAnimationFrame(searchPanFrame.current);
+    const startedAt = performance.now();
+    const duration = 1800;
+
+    const easeInOut = (progress: number) => progress < 0.5
+      ? 4 * progress * progress * progress
+      : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+
+    const animateSearchPan = (now: number) => {
+      const progress = Math.min(1, (now - startedAt) / duration);
+      const eased = easeInOut(progress);
+      setLiveView(
+        startZoom + (targetZoom - startZoom) * eased,
+        startPosition + (targetPosition - startPosition) * eased,
+        startOffset + (targetOffset - startOffset) * eased
+      );
+      if (progress < 1) {
+        searchPanFrame.current = requestAnimationFrame(animateSearchPan);
+      } else {
+        searchPanFrame.current = null;
+        setView(targetPosition, targetOffset, targetZoom);
+        commitLiveView();
+      }
+    };
+
+    searchPanFrame.current = requestAnimationFrame(animateSearchPan);
+    setSearchExceptionItemId(item.id);
     setHighlightedItemId(item.id);
     if (highlightTimer.current) clearTimeout(highlightTimer.current);
     highlightTimer.current = setTimeout(() => {
+      setSearchExceptionItemId(null);
       setHighlightedItemId(null);
       highlightTimer.current = null;
-    }, 2400);
-  }, [lineageItemId, items, pixelsPerYear, setView]);
+    }, 5000);
+  }, [setLiveView, setView, commitLiveView]);
 
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -1229,13 +1343,23 @@ export default function Timeline() {
   }, [tags, editingItemId, closeItemEditor, setItems]);
 
 
-  const handleImport = useCallback((file: File) => {
+  const handleProfileImport = useCallback((profileId: string, file: File) => {
     file.text()
       .then((csv) => {
         const imported = importTimelineCsv(csv);
-        setItems(imported.items);
-        setTags(imported.tags);
+        formHandleRef.current?.flush();
+        closeItemEditor();
+        replaceTimelineProfile(profileId, imported.items, imported.tags);
+        if (imported.profileName) renameTimelineProfile(profileId, imported.profileName);
+        setSelectedItemId(null);
+        setShowMetaTags(false);
         setLineageItemId(null);
+        setShowLineageAncestors(false);
+        setShowLineageDescendants(false);
+        setHoveredLineageItemId(null);
+        setShowItemList(false);
+        setActiveTagNames([]);
+        setRequiredTagNames([]);
         setDataError(null);
       })
       .catch((error: unknown) => {
@@ -1245,7 +1369,7 @@ export default function Timeline() {
             : "Could not import this CSV."
         );
       });
-  }, [setItems, setTags]);
+  }, [closeItemEditor]);
 
   const handleCategoryImport = useCallback((file: File) => {
     file.text()
@@ -1277,10 +1401,21 @@ export default function Timeline() {
       });
   }, [setItems, setTags]);
 
-  const handleExportTimeline = useCallback(
-    () => downloadTimelineCsv(items, tags),
-    [items, tags]
-  );
+  const handleProfileExport = useCallback((profileId: string) => {
+    const profileItems = readStoredItems(defaultTimelineItems, profileId);
+    let profileTags = defaultTimelineTags;
+    try {
+      const rawTags = window.localStorage.getItem(getTimelineProfileTagsKey(profileId));
+      if (rawTags) {
+        const parsed: unknown = JSON.parse(rawTags);
+        if (Array.isArray(parsed)) profileTags = normalizeTimelineTags(parsed);
+      }
+    } catch {
+      profileTags = defaultTimelineTags;
+    }
+    const profileName = profiles.find((profile) => profile.id === profileId)?.name;
+    downloadTimelineCsv(profileItems, profileTags, profileName);
+  }, [profiles]);
   const handleExportCategory = useCallback(
     (category: TimelineTag) => downloadTimelineCategory(category, items, tags),
     [items, tags]
@@ -1348,10 +1483,19 @@ export default function Timeline() {
     [pixelsPerYear, zoom]
   );
 
-  const visibleItems = useMemo(
-    () => filterItemsByTags(items, activeTagNames, tags, requiredTagNames),
-    [items, activeTagNames, tags, requiredTagNames]
-  );
+  const visibleItems = useMemo(() => {
+    const filteredItems = filterItemsByTags(items, activeTagNames, tags, requiredTagNames);
+    const exceptionItemId = showAddForm && editingItemId !== null
+      ? editingItemId
+      : selectedItemId ?? searchExceptionItemId;
+    if (exceptionItemId === null) return filteredItems;
+
+    const exceptionItem = items.find((item) => item.id === exceptionItemId);
+    if (!exceptionItem || filteredItems.some((item) => item.id === exceptionItemId)) {
+      return filteredItems;
+    }
+    return [...filteredItems, exceptionItem];
+  }, [items, activeTagNames, tags, requiredTagNames, selectedItemId, searchExceptionItemId, showAddForm, editingItemId]);
   const renderItems = useMemo(
     () => visibleItems.filter((item) =>
       isItemInRenderRange(
@@ -1598,6 +1742,7 @@ export default function Timeline() {
     });
     return rows;
   }, [clearanceRows, lineageLayoutItems, lineageIds, lineageItemRows]);
+
   const itemRows = useMemo(
     () => lineageIds
       ? getItemRowsAroundLineage(
@@ -1613,6 +1758,7 @@ export default function Timeline() {
       : originalItemRows,
     [visibleItems, pixelsPerYear, originalItemRows, lineageItemRows, lineageIds, routeRange, clearThroughRows, lineageTeacherIds]
   );
+  searchItemRowsRef.current = itemRows;
 
   const teacherOptions = useMemo(
     () => getTeacherOptions(items, editingItemId),
@@ -1739,7 +1885,7 @@ export default function Timeline() {
 
     const controlsLeft =
       viewportWidth - 20 - 310;
-    const detailHalfWidth = 180;
+    const detailHalfWidth = 170;
     const detailWouldOverlapControls =
       top < 360 &&
       selectedItemX + detailHalfWidth > controlsLeft;
@@ -1798,7 +1944,7 @@ export default function Timeline() {
       {/* ─────────────────────────────── */}
 
       <div
-        onWheel={handleWheel}
+        ref={canvasRef}
         onPointerDown={
           handlePointerDown
         }
@@ -2161,6 +2307,7 @@ export default function Timeline() {
                   periodWidth={periodWidth}
                   highlighted={highlightedItemId === item.id}
                   glow={hoveredLinkedIds.has(item.id)}
+                  visualSettings={visualSettings}
                   onItemPointerDown={onItemPointerDown}
                   onItemPointerEnter={onItemPointerEnter}
                   onItemPointerLeave={onItemPointerLeave}
@@ -2221,7 +2368,7 @@ export default function Timeline() {
               "translateX(-50%)",
             zIndex: 50,
             width:
-              "360px",
+              "340px",
             maxWidth:
               "calc(100vw - 40px)",
             maxHeight:
@@ -2399,21 +2546,32 @@ export default function Timeline() {
 
             {/* Description */}
 
-            <p
-              style={{
-                margin: 0,
-                fontSize:
-                  "14px",
-                lineHeight:
-                  "1.6",
-                color:
-                  "#333",
-              }}
-            >
-              {
-                selectedItem.description
-              }
-            </p>
+            {(() => {
+              const descriptionWords = selectedItem.description.trim().split(/\s+/).filter(Boolean);
+              const descriptionIsLong = descriptionWords.length > 40;
+              const descriptionPreview = descriptionIsLong
+                ? descriptionWords.slice(0, 40).join(" ")
+                : selectedItem.description;
+
+              return (
+                <div>
+                  <p style={{ margin: 0, fontSize: "14px", lineHeight: "1.55", color: "#333" }}>
+                    {descriptionExpanded || !descriptionIsLong
+                      ? selectedItem.description
+                      : `${descriptionPreview}...`}
+                  </p>
+                  {descriptionIsLong && (
+                    <button
+                      type="button"
+                      onClick={() => setDescriptionExpanded((current) => !current)}
+                      style={{ marginTop: "6px", padding: 0, border: "none", background: "transparent", color: "#2563eb", fontSize: "13px", fontWeight: 700, cursor: "pointer" }}
+                    >
+                      {descriptionExpanded ? "Read less" : "Read more"}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
             {selectedItem.works && (
               <section style={{ marginTop: "16px" }}>
@@ -2499,16 +2657,19 @@ export default function Timeline() {
         setPixelsPerYear={setPixelsPerYear}
         setCalendarMode={setCalendarMode}
         setEditMode={setEditMode}
-        onExport={handleExportTimeline}
-        onImport={handleImport}
+        onExportProfile={handleProfileExport}
+        onImportProfile={handleProfileImport}
+        onRenameProfile={renameTimelineProfile}
         showItemList={showItemList}
         setShowItemList={setShowItemList}
         onZoomIn={handleZoomIn}
         onZoomOut={handleZoomOut}
-        onResetView={resetView}
-        onToggleFullscreen={toggleFullscreen}
         items={items}
         onSearchSelect={handleSearchSelect}
+        profiles={profiles}
+        activeProfileId={activeProfileId}
+        onSelectProfile={handleSelectProfile}
+        onCreateProfile={handleCreateProfile}
         lineageActive={lineageItemId !== null}
         showAncestors={showLineageAncestors}
         showDescendants={showLineageDescendants}
@@ -2570,6 +2731,8 @@ export default function Timeline() {
           scrollTopRef={itemListScrollTop}
           onSelect={handleTimelineListSelect}
           onClose={handleTimelineListClose}
+          visualSettings={visualSettings}
+          onVisualSettingsChange={setVisualSettings}
         />
       )}
 

@@ -251,6 +251,16 @@ body {
   contain-intrinsic-size: auto 68px;
 }
 
+@media (max-width: 900px) {
+  .timeline-controls-panel {
+    width: min(270px, calc(100vw - 24px)) !important;
+  }
+
+  .timeline-tag-panel {
+    width: min(300px, calc(100vw - 24px)) !important;
+  }
+}
+
 @media (max-width: 720px) {
   .public-timeline {
     padding: 28px 18px;
@@ -267,7 +277,21 @@ body {
     bottom: 12px !important;
     left: 12px !important;
     width: auto !important;
-    max-height: 48dvh !important;
+    max-height: 42dvh !important;
+    padding: 8px !important;
+  }
+
+  .timeline-controls-panel .control-section {
+    margin-top: 7px !important;
+  }
+
+  .timeline-controls-panel .control-heading {
+    font-size: 11px !important;
+  }
+
+  .timeline-controls-panel .ui-button {
+    min-height: 29px !important;
+    padding: 4px 6px !important;
   }
 
   .timeline-floating-panel {
@@ -296,13 +320,23 @@ body {
     top: 12px !important;
     right: auto !important;
     left: 12px !important;
-    width: min(330px, calc(100vw - 24px)) !important;
+    width: min(300px, calc(100vw - 24px)) !important;
     bottom: auto !important;
-    max-height: 40dvh !important;
+    max-height: 36dvh !important;
+    padding: 8px !important;
+  }
+
+  .timeline-tag-panel .ui-chip {
+    padding: 5px 7px !important;
+  }
+
+  .timeline-tag-panel form {
+    margin-top: 7px !important;
   }
 
   .timeline-tag-panel.timeline-tag-panel--settings {
-    width: min(460px, calc(100vw - 24px)) !important;
+    width: min(420px, calc(100vw - 24px)) !important;
+    max-height: 50dvh !important;
   }
 
   .timeline-data-alert {
@@ -317,6 +351,15 @@ body {
 .timeline-object:focus-visible {
   outline: 3px solid #2563eb;
   outline-offset: 4px;
+}
+
+@keyframes search-item-pulse {
+  0%, 100% {
+    box-shadow: 0 0 14px rgba(245,166,35,0.65);
+  }
+  50% {
+    box-shadow: 0 0 28px rgba(245,166,35,1);
+  }
 }
 
 @keyframes panel-in {

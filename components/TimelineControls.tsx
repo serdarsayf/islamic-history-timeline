@@ -1,9 +1,10 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import { useState } from "react";
 import type { ChangeEvent, Dispatch, SetStateAction } from "react";
-import { dateToNumber, getYearLabel } from "../lib/timeline";
+import { dateToNumber, getHijriYear, getYearLabel } from "../lib/timeline";
 import type { CalendarMode } from "../lib/timeline/types";
 import type { TimelineItem } from "../lib/timeline/types";
+import type { TimelineProfile } from "../lib/timeline/profiles";
 import { useEscapeLayer } from "./useEscapeLayer";
 
 type TimelineControlsProps = {
@@ -15,16 +16,19 @@ type TimelineControlsProps = {
   setPixelsPerYear: Dispatch<SetStateAction<number>>;
   setCalendarMode: Dispatch<SetStateAction<CalendarMode>>;
   setEditMode: Dispatch<SetStateAction<boolean>>;
-  onExport: () => void;
-  onImport: (file: File) => void;
+  onExportProfile: (profileId: string) => void;
+  onImportProfile: (profileId: string, file: File) => void;
   showItemList: boolean;
   setShowItemList: Dispatch<SetStateAction<boolean>>;
   onZoomIn: () => void;
   onZoomOut: () => void;
-  onResetView: () => void;
-  onToggleFullscreen: () => void;
   items: TimelineItem[];
   onSearchSelect: (item: TimelineItem) => void;
+  profiles: TimelineProfile[];
+  activeProfileId: string;
+  onSelectProfile: (profileId: string) => void;
+  onCreateProfile: () => void;
+  onRenameProfile: (profileId: string, name: string) => void;
   lineageActive: boolean;
   showAncestors: boolean;
   showDescendants: boolean;
@@ -53,16 +57,19 @@ function TimelineControlsImpl({
   setPixelsPerYear,
   setCalendarMode,
   setEditMode,
-  onExport,
-  onImport,
+  onExportProfile,
+  onImportProfile,
   showItemList,
   setShowItemList,
   onZoomIn,
   onZoomOut,
-  onResetView,
-  onToggleFullscreen,
   items,
   onSearchSelect,
+  profiles,
+  activeProfileId,
+  onSelectProfile,
+  onCreateProfile,
+  onRenameProfile,
   lineageActive,
   showAncestors,
   showDescendants,
@@ -71,6 +78,8 @@ function TimelineControlsImpl({
 }: TimelineControlsProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [importProfileId, setImportProfileId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -81,6 +90,9 @@ function TimelineControlsImpl({
   useEscapeLayer(searchOpen, () => {
     setSearchOpen(false);
     setSearchQuery("");
+  });
+  useEscapeLayer(profilesOpen, () => {
+    setProfilesOpen(false);
   });
 
   useEffect(() => {
@@ -120,7 +132,8 @@ function TimelineControlsImpl({
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
-    if (file) onImport(file);
+    if (file && importProfileId) onImportProfile(importProfileId, file);
+    setImportProfileId(null);
     event.target.value = "";
   }
 
@@ -144,6 +157,17 @@ function TimelineControlsImpl({
         boxShadow: "0 8px 22px rgba(15,23,42,0.22)",
       }}
     >
+      <button
+        className="ui-button"
+        type="button"
+        aria-expanded={profilesOpen}
+        data-tooltip="View, select, import, or export timeline profiles"
+        onClick={() => setProfilesOpen((current) => !current)}
+        style={{ ...buttonStyle, width: "100%", marginBottom: "10px", backgroundColor: profilesOpen ? "#dbeafe" : "white" }}
+      >
+        Profiles
+      </button>
+
       <div>
         <span className="control-heading">Items</span>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px" }}>
@@ -202,7 +226,21 @@ function TimelineControlsImpl({
                     >
                       <span style={{ display: "block", fontSize: "13px", fontWeight: 600 }}>{item.title}</span>
                       {item.fullName && <span style={{ display: "block", marginTop: "1px", color: "#7b8490", fontSize: "11px" }}>{item.fullName}</span>}
-                      <span style={{ display: "block", marginTop: "2px", color: "#64748b", fontSize: "11px" }}>{getYearLabel(dateToNumber(item.startDate))}</span>
+                      {(() => {
+                        const date = item.type === "period" && item.endDate
+                          ? item.endDate
+                          : item.startDate;
+                        const gregorianNumber = dateToNumber(date);
+                        const gregorianLabel = getYearLabel(gregorianNumber);
+                        const hijriLabel = date.era === "CE" && gregorianNumber > 622
+                          ? `${getHijriYear(gregorianNumber)} AH`
+                          : null;
+                        return (
+                          <span style={{ display: "block", marginTop: "2px", color: "#64748b", fontSize: "11px" }}>
+                            {gregorianLabel}{hijriLabel ? ` / ${hijriLabel}` : ""}
+                          </span>
+                        );
+                      })()}
                     </button>
                   )) : (
                     <div style={{ padding: "9px", color: "#64748b", fontSize: "12px" }}>No matching items.</div>
@@ -216,11 +254,9 @@ function TimelineControlsImpl({
 
       <div className="control-section">
         <span className="control-heading">View</span>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px" }}>
         <button className="ui-button" type="button" data-tooltip="Zoom in on the timeline" onClick={onZoomIn} style={buttonStyle}>+</button>
         <button className="ui-button" type="button" data-tooltip="Zoom out on the timeline" onClick={onZoomOut} style={buttonStyle}>-</button>
-        <button className="ui-button" type="button" data-tooltip="Reset the timeline view" onClick={onResetView} style={buttonStyle}>Fit</button>
-        <button className="ui-button" type="button" data-tooltip="Toggle fullscreen mode" onClick={onToggleFullscreen} style={buttonStyle}>Full</button>
         </div>
       </div>
 
@@ -268,11 +304,81 @@ function TimelineControlsImpl({
         </select>
       </label>
 
-      {editMode && (
-        <div className="control-section" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px" }}>
-          <span className="control-heading" style={{ gridColumn: "1 / -1" }}>Data</span>
-          <button className="ui-button" type="button" data-tooltip="Download all timeline items and tags as a CSV file" onClick={onExport} style={buttonStyle}>Export CSV</button>
-          <button className="ui-button" type="button" data-tooltip="Load timeline items and tags from a CSV file" onClick={() => fileInputRef.current?.click()} style={buttonStyle}>Import CSV</button>
+      {profilesOpen && (
+        <div
+          className="ui-panel"
+          style={{
+            position: "relative",
+            width: "100%",
+            boxSizing: "border-box",
+            marginBottom: "10px",
+            padding: "10px",
+            backgroundColor: "white",
+            border: "1px solid #cbd5e1",
+            borderRadius: "6px",
+            boxShadow: "0 4px 12px rgba(15,23,42,0.10)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+            <span className="control-heading">Profiles</span>
+            <button
+              className="ui-button"
+              type="button"
+              aria-label="Create blank profile"
+              data-tooltip="Create a blank profile"
+              onClick={() => {
+                onCreateProfile();
+                setProfilesOpen(false);
+              }}
+              style={{ ...buttonStyle, width: "32px", minHeight: "32px", padding: 0, fontSize: "18px", lineHeight: 1 }}
+            >
+              +
+            </button>
+          </div>
+          <div style={{ display: "grid", gap: "7px", marginTop: "7px" }}>
+            {profiles.map((profile) => (
+              <div
+                key={profile.id}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "minmax(0, 1fr) auto auto",
+                  alignItems: "center",
+                  gap: "5px",
+                  padding: "6px",
+                  border: "1px solid #dbe2e8",
+                  borderRadius: "4px",
+                  backgroundColor: profile.id === activeProfileId ? "#dbeafe" : "white",
+                }}
+              >
+                {editMode ? (
+                  <input
+                    key={profile.id}
+                    type="text"
+                    defaultValue={profile.name}
+                    aria-label={`Profile name: ${profile.name}`}
+                    data-tooltip="Change profile name"
+                    onBlur={(event) => onRenameProfile(profile.id, event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.currentTarget.blur();
+                    }}
+                    style={{ width: "100%", minWidth: 0, boxSizing: "border-box", padding: "7px", border: "1px solid #94a3b8", borderRadius: "4px", backgroundColor: "white", color: "#1e293b", fontSize: "12px", fontWeight: 600 }}
+                  />
+                ) : (
+                  <button
+                    className="ui-button"
+                    type="button"
+                    data-tooltip={`View ${profile.name}`}
+                    onClick={() => onSelectProfile(profile.id)}
+                    style={{ ...buttonStyle, minWidth: 0, border: "none", backgroundColor: "transparent", textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  >
+                    {profile.name}
+                  </button>
+                )}
+                <button className="ui-button" type="button" data-tooltip={`Import CSV into ${profile.name}`} onClick={() => { setImportProfileId(profile.id); fileInputRef.current?.click(); }} style={{ ...buttonStyle, paddingInline: "7px" }}>Import</button>
+                <button className="ui-button" type="button" data-tooltip={`Export ${profile.name} as CSV`} onClick={() => onExportProfile(profile.id)} style={{ ...buttonStyle, paddingInline: "7px" }}>Export</button>
+              </div>
+            ))}
+          </div>
           <input ref={fileInputRef} type="file" accept=".csv,text/csv" onChange={handleFileChange} style={{ display: "none" }} />
         </div>
       )}

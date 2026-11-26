@@ -2,24 +2,47 @@ import type { TimelineItem } from "./types";
 import type { HistoricalDate } from "../timeline";
 import { isCalendarEra, isChronologicalRange, isPositiveWholeYear } from "./validation";
 import { pruneTeacherIds } from "./lineage";
-
 import { createPersistQueue } from "./persistQueue";
+import {
+  ACTIVE_TIMELINE_PROFILE_KEY,
+  DEFAULT_TIMELINE_PROFILE_ID,
+  getActiveTimelineProfileId,
+  getTimelineProfileItemsKey,
+  TIMELINE_PROFILES_CHANGED_EVENT,
+} from "./profiles";
 
 export { onPersistError } from "./persistQueue";
 
-const storageKey = "timeline-items";
+const legacyStorageKey = "timeline-items";
 const storageEvent = "timeline-items-updated";
-let cachedRaw: string | null = null;
-let cachedItems: TimelineItem[] | null = null;
+const caches = new Map<string, { raw: string | null; items: TimelineItem[] | null }>();
+const persistQueues = new Map<string, ReturnType<typeof createPersistQueue<TimelineItem[]>>>();
 
-const persistQueue = createPersistQueue<TimelineItem[]>({
-  key: storageKey,
-  label: "timeline items",
-  onWritten(raw, items) {
-    cachedRaw = raw;
-    cachedItems = items;
-  },
-});
+function getCache(storageKey: string) {
+  let cache = caches.get(storageKey);
+  if (!cache) {
+    cache = { raw: null, items: null };
+    caches.set(storageKey, cache);
+  }
+  return cache;
+}
+
+function getPersistQueue(storageKey: string) {
+  let queue = persistQueues.get(storageKey);
+  if (!queue) {
+    queue = createPersistQueue<TimelineItem[]>({
+      key: storageKey,
+      label: "timeline items",
+      onWritten(raw, items) {
+        const cache = getCache(storageKey);
+        cache.raw = raw;
+        cache.items = items;
+      },
+    });
+    persistQueues.set(storageKey, queue);
+  }
+  return queue;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -124,40 +147,49 @@ export function parseStoredItems(stored: string | null, fallback: TimelineItem[]
   }
 }
 
-export function readStoredItems(fallback: TimelineItem[]) {
+export function readStoredItems(fallback: TimelineItem[], profileId = getActiveTimelineProfileId()) {
   if (typeof window === "undefined") return fallback;
-  if (persistQueue.hasPending() && cachedItems !== null) return cachedItems;
+  const storageKey = getTimelineProfileItemsKey(profileId);
+  const cache = getCache(storageKey);
+  const persistQueue = getPersistQueue(storageKey);
+  if (persistQueue.hasPending() && cache.items !== null) return cache.items;
 
   try {
-    const stored = window.localStorage.getItem(storageKey);
-    if (stored === cachedRaw && cachedItems) {
-      return cachedItems;
+    const stored = window.localStorage.getItem(storageKey) ??
+      (profileId === DEFAULT_TIMELINE_PROFILE_ID ? window.localStorage.getItem(legacyStorageKey) : null);
+    if (stored === cache.raw && cache.items) {
+      return cache.items;
     }
 
-    cachedRaw = stored;
-    cachedItems = parseStoredItems(stored, fallback);
+    cache.raw = stored;
+    cache.items = parseStoredItems(stored, fallback);
 
-    return cachedItems;
+    return cache.items;
   } catch {
-    cachedRaw = null;
-    cachedItems = null;
+    cache.raw = null;
+    cache.items = null;
     return fallback;
   }
 }
 
-export function writeStoredItems(items: TimelineItem[]) {
-  cachedItems = items;
-  persistQueue.schedule(items);
-  window.dispatchEvent(new Event(storageEvent));
+export function writeStoredItems(items: TimelineItem[], profileId = getActiveTimelineProfileId()) {
+  const storageKey = getTimelineProfileItemsKey(profileId);
+  getCache(storageKey).items = items;
+  getPersistQueue(storageKey).schedule(items);
+  window.dispatchEvent(new Event(`${storageEvent}:${profileId}`));
 }
 
-export function subscribeToStoredItems(onChange: () => void) {
+export function subscribeToStoredItems(profileId: string, onChange: () => void) {
+  const storageKey = getTimelineProfileItemsKey(profileId);
   const handleStorage = (event: StorageEvent) => {
-    if (event.key === storageKey) {
-      if (!persistQueue.hasPending()) {
-        cachedRaw = null;
-        cachedItems = null;
+    if (event.key === storageKey || (profileId === DEFAULT_TIMELINE_PROFILE_ID && event.key === legacyStorageKey)) {
+      const cache = getCache(storageKey);
+      if (!getPersistQueue(storageKey).hasPending()) {
+        cache.raw = null;
+        cache.items = null;
       }
+      onChange();
+    } else if (event.key === ACTIVE_TIMELINE_PROFILE_KEY) {
       onChange();
     }
   };
@@ -166,10 +198,12 @@ export function subscribeToStoredItems(onChange: () => void) {
   };
 
   window.addEventListener("storage", handleStorage);
-  window.addEventListener(storageEvent, handleTimelineUpdate);
+  window.addEventListener(`${storageEvent}:${profileId}`, handleTimelineUpdate);
+  window.addEventListener(TIMELINE_PROFILES_CHANGED_EVENT, handleTimelineUpdate);
 
   return () => {
     window.removeEventListener("storage", handleStorage);
-    window.removeEventListener(storageEvent, handleTimelineUpdate);
+    window.removeEventListener(`${storageEvent}:${profileId}`, handleTimelineUpdate);
+    window.removeEventListener(TIMELINE_PROFILES_CHANGED_EVENT, handleTimelineUpdate);
   };
 }

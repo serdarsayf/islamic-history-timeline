@@ -25,6 +25,11 @@ test("CSV export and import preserve valid timeline items", () => {
   assert.deepEqual(importTimelineCsv(csv).items, initialItems);
 });
 
+test("profile names round-trip through CSV metadata", () => {
+  const imported = importTimelineCsv(exportTimelineCsv(initialItems, [], "My profile"));
+  assert.equal(imported.profileName, "My profile");
+});
+
 test("full names round-trip without changing display names", () => {
   const items = initialItems.map((item, index) =>
     index === 0 ? { ...item, fullName: "The Hijra of the Prophet Muhammad" } : item
@@ -206,7 +211,7 @@ test("CSV import rejects periods ending before their start", () => {
 });
 
 test("form conversion rejects invalid years and reversed periods", () => {
-  assert.equal(buildTimelineItemData({ ...initialItemFormState, title: "Event", startYear: "12.5" }), null);
+  assert.equal(buildTimelineItemData({ ...initialItemFormState, itemType: "event", title: "Event", startYear: "12.5" }), null);
   assert.equal(buildTimelineItemData({
     ...initialItemFormState,
     itemType: "period",
@@ -216,7 +221,7 @@ test("form conversion rejects invalid years and reversed periods", () => {
     endYear: "9",
     endEra: "CE",
   }), null);
-  assert.equal(buildTimelineItemData({ ...initialItemFormState, title: "Event", startYear: "12" })?.startDate.year, 12);
+  assert.equal(buildTimelineItemData({ ...initialItemFormState, itemType: "event", title: "Event", startYear: "12" })?.startDate.year, 12);
 });
 
 test("CSV import rejects rows with missing or extra columns", () => {
@@ -295,6 +300,7 @@ test("category merge remaps teacher references to the new item IDs", () => {
 test("form conversion carries teacher selections", () => {
   const item = buildTimelineItemData({
     ...initialItemFormState,
+    itemType: "event",
     title: "Student",
     startYear: "10",
     teacherIds: [4, 7],
@@ -302,7 +308,7 @@ test("form conversion carries teacher selections", () => {
 
   assert.deepEqual(item?.teacherIds, [4, 7]);
   assert.equal(
-    buildTimelineItemData({ ...initialItemFormState, title: "Solo", startYear: "10" })?.teacherIds,
+    buildTimelineItemData({ ...initialItemFormState, itemType: "event", title: "Solo", startYear: "10" })?.teacherIds,
     undefined
   );
 });
@@ -337,6 +343,7 @@ test("category merge remaps grand-teacher flags with their teachers", () => {
 test("form conversion keeps grand-teachers only when they are teachers", () => {
   const item = buildTimelineItemData({
     ...initialItemFormState,
+    itemType: "event",
     title: "Student",
     startYear: "10",
     teacherIds: [4, 7],
@@ -345,7 +352,7 @@ test("form conversion keeps grand-teachers only when they are teachers", () => {
 
   assert.deepEqual(item?.grandTeacherIds, [7]);
   assert.equal(
-    buildTimelineItemData({ ...initialItemFormState, title: "Solo", startYear: "10" })?.grandTeacherIds,
+    buildTimelineItemData({ ...initialItemFormState, itemType: "event", title: "Solo", startYear: "10" })?.grandTeacherIds,
     undefined
   );
 });

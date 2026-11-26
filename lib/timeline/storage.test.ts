@@ -56,7 +56,7 @@ test("failed writes stay in memory, report errors, and retry later", () => {
   writeStoredItems(next);
   target.dispatchEvent(new Event("pagehide"));
 
-  assert.equal(store.get("timeline-items"), JSON.stringify(next));
+  assert.equal(store.get("timeline-profile:default:items"), JSON.stringify(next));
   assert.equal(readStoredItems([]), next);
   assert.deepEqual(messages.slice(1), [null]);
   unsubscribe();
@@ -70,7 +70,7 @@ test("pagehide flushes a pending write immediately", () => {
   target.dispatchEvent(new Event("pagehide"));
 
   assert.equal(state.setItemCalls, 1);
-  assert.equal(store.get("timeline-items"), JSON.stringify(initialItems));
+  assert.equal(store.get("timeline-profile:default:items"), JSON.stringify(initialItems));
 });
 
 test("stored item normalization preserves valid item details", () => {

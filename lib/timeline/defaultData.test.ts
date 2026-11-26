@@ -6,7 +6,7 @@ test("bundled timeline defaults preserve the full spreadsheet and its relationsh
   const itemIds = new Set(defaultTimelineItems.map((item) => item.id));
   const tagNames = new Set(defaultTimelineTags.map((tag) => tag.name));
 
-  assert.equal(defaultTimelineItems.length, 602);
+  assert.equal(defaultTimelineItems.length, 630);
   assert.equal(defaultTimelineTags.length, 30);
   assert.ok(defaultTimelineItems.every((item) =>
     item.tags.every((tag) => tagNames.has(tag)) &&

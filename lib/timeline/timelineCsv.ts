@@ -57,9 +57,12 @@ function escapeCsvValue(value: string | number) {
     : text;
 }
 
+export const timelineProfileNamePrefix = "__timeline_profile_name:";
+
 export function exportTimelineCsv(
   items: TimelineItem[],
-  tags: TimelineTag[]
+  tags: TimelineTag[],
+  profileName?: string
 ) {
   const knownTagNames = new Set(tags.map((tag) => tag.name));
   const tagCatalog = normalizeTimelineTags([
@@ -70,6 +73,9 @@ export function exportTimelineCsv(
   ]);
   const tagCatalogRow = Array<string | number>(timelineCsvHeaders.length).fill("");
   tagCatalogRow[timelineCsvHeaders.indexOf("tagHierarchy")] = JSON.stringify(tagCatalog);
+  tagCatalogRow[timelineCsvHeaders.indexOf("description")] = profileName?.trim()
+    ? `${timelineProfileNamePrefix}${profileName.trim()}`
+    : "";
   tagCatalogRow[timelineCsvHeaders.indexOf("recordType")] = "tagCatalog";
 
   return [
@@ -204,6 +210,7 @@ export function importTimelineCsv(
 
   const tagsByName = new Map<string, TimelineTag>();
   const tagHierarchyRows: TimelineTag[][] = [];
+  let profileName: string | undefined;
   const seenIds = new Set<number>();
   const itemRows: { cells: string[]; rowNumber: number }[] = [];
   const expectedColumnCount = hasGrandTeachers
@@ -231,6 +238,11 @@ export function importTimelineCsv(
     if (hasRecordType) {
       const recordType = cells[timelineCsvHeaders.indexOf("recordType")];
       if (recordType === "tagCatalog") {
+        const metadata = cells[timelineCsvHeaders.indexOf("description")];
+        if (metadata?.startsWith(timelineProfileNamePrefix)) {
+          const metadataName = metadata.slice(timelineProfileNamePrefix.length).trim();
+          if (metadataName) profileName = metadataName;
+        }
         if (tagHierarchyRows.length > 0) {
           throw new Error(`Row ${rowNumber}: duplicate tag catalog record.`);
         }
@@ -435,5 +447,7 @@ export function importTimelineCsv(
     ...Array.from(tagsByName.values()).filter((tag) => !hierarchyNames.has(tag.name)),
   ]);
 
-  return { items, tags: importedTags };
+  return profileName
+    ? { items, tags: importedTags, profileName }
+    : { items, tags: importedTags };
 }

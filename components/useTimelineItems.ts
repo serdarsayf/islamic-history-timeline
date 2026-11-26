@@ -7,10 +7,10 @@ import {
 } from "../lib/timeline/storage";
 import type { TimelineItem } from "../lib/timeline/types";
 
-export function useTimelineItems() {
+export function useTimelineItems(profileId: string) {
   const items = useSyncExternalStore(
-     subscribeToStoredItems,
-     () => readStoredItems(defaultTimelineItems),
+    (onChange) => subscribeToStoredItems(profileId, onChange),
+    () => readStoredItems(defaultTimelineItems, profileId),
      () => defaultTimelineItems
   );
 
@@ -19,11 +19,11 @@ export function useTimelineItems() {
   // just because the array reference changed.
   const setItems = useCallback(
     (update: TimelineItem[] | ((items: TimelineItem[]) => TimelineItem[])) => {
-      const currentItems = readStoredItems(defaultTimelineItems);
+      const currentItems = readStoredItems(defaultTimelineItems, profileId);
       const nextItems = typeof update === "function" ? update(currentItems) : update;
-      writeStoredItems(nextItems);
+      writeStoredItems(nextItems, profileId);
     },
-    []
+    [profileId]
   );
 
   return [items, setItems] as const;

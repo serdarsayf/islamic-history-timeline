@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { dateToNumber, getYearLabel } from "../lib/timeline";
 import type { TimelineItem } from "../lib/timeline/types";
+import { DEFAULT_VISUAL_SETTINGS } from "../lib/timeline/visualSettings";
+import type { TimelineVisualSettings } from "../lib/timeline/visualSettings";
 
 type SortMode = "start" | "end" | "name";
 
@@ -30,6 +32,8 @@ type TimelineItemListProps = {
   scrollTopRef: { current: number };
   onSelect: (item: TimelineItem) => void;
   onClose: () => void;
+  visualSettings: TimelineVisualSettings;
+  onVisualSettingsChange: (settings: TimelineVisualSettings) => void;
 };
 
 type TimelineItemRowProps = {
@@ -247,8 +251,11 @@ function TimelineItemListImpl({
   scrollTopRef,
   onSelect,
   onClose,
+  visualSettings,
+  onVisualSettingsChange,
 }: TimelineItemListProps) {
   const [sortMode, setSortMode] = useState<SortMode>("start");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [rowHeights, setRowHeights] = useState<Record<number, number>>({});
   const rowHeightsRef = useRef<Record<number, number>>({});
   const [listMetrics, setListMetrics] = useState({
@@ -396,7 +403,29 @@ function TimelineItemListImpl({
           marginBottom: "10px",
         }}
       >
-        <strong style={{ color: "#1e293b" }}>Timeline items</strong>
+        <strong style={{ color: "#1e293b" }}>{settingsOpen ? "Item settings" : "Timeline items"}</strong>
+        <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+        {!settingsOpen && (
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Open item appearance settings"
+            data-tooltip="Adjust item appearance"
+            style={{ border: "1px solid #cbd5e1", borderRadius: "4px", background: "white", color: "#334155", padding: "5px 7px", fontSize: "11px", cursor: "pointer" }}
+          >
+            Settings
+          </button>
+        )}
+        {settingsOpen && (
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(false)}
+            aria-label="Back to timeline items"
+            style={{ border: "1px solid #cbd5e1", borderRadius: "4px", background: "white", color: "#334155", padding: "5px 7px", fontSize: "11px", cursor: "pointer" }}
+          >
+            Back
+          </button>
+        )}
         <button
           type="button"
           onClick={onClose}
@@ -411,8 +440,50 @@ function TimelineItemListImpl({
         >
           x
         </button>
+        </div>
       </div>
 
+      {settingsOpen ? (
+        <div style={{ display: "grid", gap: "12px" }}>
+          <label style={{ display: "grid", gap: "5px", color: "#334155", fontSize: "12px" }}>
+            <span style={{ display: "flex", justifyContent: "space-between" }}><strong>Font size</strong><span>{visualSettings.fontSize}px</span></span>
+            <input type="range" min="12" max="28" step="1" value={visualSettings.fontSize} onChange={(event) => onVisualSettingsChange({ ...visualSettings, fontSize: Number(event.target.value) })} />
+          </label>
+          <label style={{ display: "grid", gap: "5px", color: "#334155", fontSize: "12px" }}>
+            <span style={{ display: "flex", justifyContent: "space-between" }}><strong>Period box height</strong><span>{visualSettings.boxSize}px</span></span>
+            <input type="range" min="14" max="44" step="1" value={visualSettings.boxSize} onChange={(event) => onVisualSettingsChange({ ...visualSettings, boxSize: Number(event.target.value) })} />
+          </label>
+          <label style={{ display: "grid", gap: "5px", color: "#334155", fontSize: "12px" }}>
+            <span style={{ display: "flex", justifyContent: "space-between" }}><strong>Border thickness</strong><span>{visualSettings.borderWidth}px</span></span>
+            <input type="range" min="0" max="4" step="1" value={visualSettings.borderWidth} onChange={(event) => onVisualSettingsChange({ ...visualSettings, borderWidth: Number(event.target.value) })} />
+          </label>
+          <label style={{ display: "block", color: "#334155", fontSize: "12px" }}>
+            <strong>Font</strong>
+            <select value={visualSettings.fontFamily} onChange={(event) => onVisualSettingsChange({ ...visualSettings, fontFamily: event.target.value as TimelineVisualSettings["fontFamily"] })} style={{ display: "block", width: "100%", marginTop: "5px", padding: "7px", border: "1px solid #cbd5e1", borderRadius: "4px", background: "white" }}>
+              <option value="sans">Sans serif</option>
+              <option value="serif">Serif</option>
+              <option value="mono">Monospace</option>
+            </select>
+          </label>
+          <label style={{ display: "block", color: "#334155", fontSize: "12px" }}>
+            <strong>Font weight</strong>
+            <select value={visualSettings.nameWeight} onChange={(event) => onVisualSettingsChange({ ...visualSettings, nameWeight: Number(event.target.value) as 400 | 600 | 700 })} style={{ display: "block", width: "100%", marginTop: "5px", padding: "7px", border: "1px solid #cbd5e1", borderRadius: "4px", background: "white" }}>
+              <option value="400">Regular</option>
+              <option value="600">Semibold</option>
+              <option value="700">Bold</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={() => onVisualSettingsChange({ ...DEFAULT_VISUAL_SETTINGS })}
+            data-tooltip="Restore the default item appearance"
+            style={{ width: "100%", minHeight: "32px", border: "1px solid #cbd5e1", borderRadius: "4px", background: "white", color: "#1e293b", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
+          >
+            Default
+          </button>
+        </div>
+      ) : (
+      <>
       <label style={{ display: "block", marginBottom: "10px", color: "#334155", fontSize: "12px" }}>
         Sort by
         <select
@@ -446,6 +517,8 @@ function TimelineItemListImpl({
             />
           ))}
         </div>
+      )}
+      </>
       )}
     </div>
   );

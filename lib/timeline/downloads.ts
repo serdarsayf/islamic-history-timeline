@@ -4,11 +4,12 @@ import {
 import { exportTimelineCsv } from "./timelineCsv";
 import type { TimelineItem, TimelineTag } from "./types";
 
-export function downloadTimelineCsv(items: TimelineItem[], tags: TimelineTag[]) {
-  const url = URL.createObjectURL(new Blob([exportTimelineCsv(items, tags)], { type: "text/csv;charset=utf-8" }));
+export function downloadTimelineCsv(items: TimelineItem[], tags: TimelineTag[], profileName?: string) {
+  const url = URL.createObjectURL(new Blob([exportTimelineCsv(items, tags, profileName)], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "timeline-items.csv";
+  const safeName = profileName?.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").trim();
+  link.download = `${safeName || "timeline-items"}.csv`;
   link.click();
   URL.revokeObjectURL(url);
 }

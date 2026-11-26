@@ -68,7 +68,7 @@ export type ItemFormState = {
 };
 
 export const initialItemFormState: ItemFormState = {
-  itemType: "event",
+  itemType: "period",
   title: "",
   fullName: "",
   description: "",
